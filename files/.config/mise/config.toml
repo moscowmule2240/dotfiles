@@ -7,13 +7,14 @@ node = "latest"
 uv = "latest"
 git-lfs = "latest"
 bitwarden = "latest"
+# フック (~/.claude/hooks の agyhook・claudehook) が起動に使う。Windows は uv の python.exe の symlink を辿れなくなった (os error 448) ため mise の Python へ寄せた
+python = "latest"
 
 # Windows では不要 / 非対応 (mac/linux のみ。Windows は choco の awscli を使う)
 awscli = { version = "latest", symlink_bins = "true", os = ["linux", "macos"] }
 ecspresso = { version = "latest", os = ["linux", "macos"] }
 fzf = { version = "latest", os = ["linux", "macos"] }
 mitmproxy = { version = "latest", os = ["linux", "macos"] }
-python = { version = "latest", os = ["linux", "macos"] }
 redis = { version = "latest", os = ["linux", "macos"] }
 ripgrep = { version = "latest", os = ["linux", "macos"] }
 shellcheck = { version = "latest", os = ["linux", "macos"] }
