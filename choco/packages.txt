@@ -17,6 +17,7 @@ gcloudsdk
 git
 mise   # setup.ps1 で mise install の前に先に入れる。ここでは更新用に並べておく
 mysql.workbench
+oci-cli   # choco は有志のパッケージ。中身は Oracle 公式の GitHub Releases の MSI を sha256 で検証して入れるだけ
 powershell-core   # setup.ps1 が Windows PowerShell 5.1 で起動されたとき冒頭で先に入れる。ここでは更新用に並べておく
 pycharm
 visualstudio2022community
