@@ -52,6 +52,73 @@ if ($IsWindows) {
         Start-Process pwsh -Verb RunAs -ArgumentList "-NoExit", "-File", "`"$scriptPath`""
         exit
     }
+
+    # setup.ps1 だけを別の場所へ写して流したときに、そのフォルダーの ACL を書き換えないよう、リポジトリーの中から起動したことを確かめる
+    $scriptItem = Get-Item -LiteralPath $PSCommandPath -Force -ErrorAction Stop
+    if ($scriptItem.LinkType -or
+        -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".git")) -or
+        -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "files") -PathType Container)) {
+        Write-Error "Run setup.ps1 from inside a clone of this repository (not a copy or a link): $PSCommandPath"
+        exit 1
+    }
+
+    # ドライブのルートからリポジトリーのルートまでのどこかがリンク (symlink / junction / reparse point) なら止める。
+    # リンクの先に当てても、以降の処理と $HOME のリンクはリンクのパスを通るため、リンクを差し替えられると別の場所を指す。
+    # クラウド同期のプレースホルダーなどでルートの ACL だけを飛ばすと、.git 配下を守るものが無くなる。
+    $chainPath = [IO.Path]::GetPathRoot($PSScriptRoot)
+    foreach ($part in $PSScriptRoot.Substring($chainPath.Length).Split([IO.Path]::DirectorySeparatorChar, [StringSplitOptions]::RemoveEmptyEntries)) {
+        $chainPath = Join-Path $chainPath $part
+        $chainItem = Get-Item -LiteralPath $chainPath -Force -ErrorAction Stop
+        if ($chainItem.LinkType -or (($chainItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+            $hint = " Clone the repository to a real path that does not go through links or reparse points (such as cloud placeholder folders) and run setup.ps1 there."
+            if ($chainItem.LinkType -in @("SymbolicLink", "Junction")) {
+                $linkTarget = $chainItem.ResolveLinkTarget($true)
+                if ($linkTarget) {
+                    $hint = " Run setup.ps1 through the real path ($chainPath points to $($linkTarget.FullName))."
+                }
+            }
+            Write-Error "Refusing to modify ACL because $chainPath is a link or reparse point (LinkType: '$($chainItem.LinkType)', Attributes: $($chainItem.Attributes)).$hint"
+            exit 1
+        }
+    }
+
+    # 別の管理者アカウントへ昇格しているとき (昇格したユーザーとログオン中のユーザーが違うとき) は、ACL やリンクを変える前に止める
+    # リポジトリーの所有者と違うユーザーで流したときも止める (理由と判定の詳細は files/powershell/logon-user.ps1)。
+    # 初回はルートの ACL を閉じる前に読み込むので、clone した直後にほかのユーザーが書き換えた中身を読む可能性は setup.ps1 自身と同じく残る。
+    . (Join-Path $PSScriptRoot "files" "powershell" "logon-user.ps1")
+    try {
+        Assert-ElevatedAsLogonUser -RepoRoot $PSScriptRoot
+    } catch {
+        Write-Error $_.Exception.Message
+        exit 1
+    }
+    $currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+    # リポジトリーのルート単体の ACL を SYSTEM・Administrators・現ユーザーのみに閉じる (setup.sh 先頭の chmod 700 に相当する処理)。
+    # 配下にはシンボリックリンクが含まれるため /reset /T は回さず、ルート単体の DACL を置き換えて (OI)(CI) 継承で .git やサブモジュールへ伝播させる。
+    # Windows は既定で全員に「走査チェックのバイパス」があるため、閉じられるのはルートの継承を受ける子だけで、
+    # 継承を切って別の ACE を持つ子はフルパスで開けば読めるまま残る (秘密を置くディレクトリーは後段などで個別に絞る)。
+    $rootAcl = [System.Security.AccessControl.DirectorySecurity]::new()
+    $rootAcl.SetAccessRuleProtection($true, $false)
+    $rootInherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor
+        [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $rootProp = [System.Security.AccessControl.PropagationFlags]::None
+    $rootFull = [System.Security.AccessControl.FileSystemRights]::FullControl
+    $rootAllow = [System.Security.AccessControl.AccessControlType]::Allow
+    foreach ($sidVal in @("S-1-5-18", "S-1-5-32-544", $currentUserSid)) {
+        $sid = [System.Security.Principal.SecurityIdentifier]::new($sidVal)
+        $rootAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, $rootFull, $rootInherit, $rootProp, $rootAllow))
+    }
+
+    # 毎回当て直す (同じ DACL でも配下への継承の伝播をやり直させる)。
+    # 当て直しを省くと、初回の伝播が途中で止まった子や、移動で持ち込んだ子が古い継承 ACE を持ったまま直らないため。
+    # Set-Acl は SACL の扱いのため、保護済みの DACL へ当て直すときに SeSecurityPrivilege を求めて失敗することがある。DACL だけを書く。
+    try {
+        [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.DirectoryInfo]::new($PSScriptRoot), $rootAcl)
+    } catch {
+        Write-Error "Setting the ACL failed on ${PSScriptRoot}: $($_.Exception.Message)"
+        exit 1
+    }
 }
 
 # .file
@@ -199,7 +266,6 @@ if (-not (Test-Path -LiteralPath $sshConfigDir)) {
 }
 
 $sshRepoDir = Join-Path $PSScriptRoot "files" "ssh"
-$currentUserSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $icaclsOut = & icacls $sshRepoDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*${currentUserSid}:(OI)(CI)F" 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Error "icacls failed on $sshRepoDir (exit code $LASTEXITCODE):`n$($icaclsOut -join "`n")"

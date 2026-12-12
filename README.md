@@ -140,6 +140,12 @@ setup.ps1 が choco を使うため、先に入れる。
 Windows PowerShell 5.1 から起動してよい。pwsh (PowerShell 7) が無ければ choco で `powershell-core` を入れ、
 pwsh で起動し直す (本体は pwsh 前提)。
 
+リポジトリーを持つ管理者グループのアカウントでログオンし、そのユーザーのまま UAC で昇格して流す。
+UAC で別の管理者の資格情報を入れて昇格すると、ACL やリンクを変える前に止まる (標準ユーザーや、昇格すると別の隠しアカウントになる
+Windows の管理者保護では流せない)。リポジトリーの所有者と違うユーザーで流しても止まる。clone する場所は、ドライブのルートから
+リンク (symlink / junction) や reparse point (クラウド同期のプレースホルダーなど) を通らない実体のパスにする (通っていると止まる)。
+`update-tools` も同じく、別の管理者へ昇格しているとき・所有者と違うユーザーのときは止まる。
+
 ### tools (mise)
 
 `setup.ps1` が `choco install mise` で mise を導入し、`~/.config/mise/config.toml`

@@ -16,6 +16,16 @@ if ($IsWindows) {
         Start-Process pwsh -Verb RunAs -ArgumentList "-NoExit", "-File", "`"$PSCommandPath`""
         return
     }
+
+    # 別の管理者アカウントへ昇格しているときは何もせずに止める。そのまま続けると、後段の Antigravity の setup が
+    # その管理者の $HOME に、ふだんのユーザーの書き換えられるファイルへのリンクを張るため (詳細は logon-user.ps1)。
+    . (Join-Path $PSScriptRoot "logon-user.ps1")
+    try {
+        Assert-ElevatedAsLogonUser -RepoRoot (Split-Path (Split-Path $PSScriptRoot))
+    } catch {
+        Write-Error $_.Exception.Message
+        exit 1
+    }
 }
 
 # choco upgrade は既定だと未導入のパッケージを新しく入れる。--skip-if-not-installed で飛ばし、
