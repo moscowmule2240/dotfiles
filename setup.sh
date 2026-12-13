@@ -86,8 +86,61 @@ fi
 cat "${PWD}/brew/default.txt" | xargs -L 1 -P 1 brew reinstall
 
 # brew cask
+# まだ入っていない cask だけを入れ、入れ済みの cask は覚えておいて、mise install の後で update-tools と同じ判定で更新する
+# (下の「入れ済みの cask の更新」)。名前を指定した brew install / upgrade は、pkg で入る cask などではアプリの版を見ずに
+# 入れ直すので、自己更新で cask より新しくなったアプリを古い版に戻す (以前の --force の行も、入れ済みの cask で同じことが起きていた)。
+# - まだの cask は --adopt で入れ、brew を通さずに入れたアプリが /Applications にあれば取り込む (同じものか、auto_updates の
+#   cask なら版を比べずに取り込む)。取り込めないとき (違う版のアプリがあるとき) は --force で置き換えず、知らせて飛ばす。
+#   自己更新したアプリや手で入れた新しい版を、cask の古い版で上書きしないため (pkg の cask は installer がそのまま入れ直す)
+# - 入れ済みかは cask ごとに brew list で確かめる (ループの途中で依存として入った cask も入れ済みとして扱うため)。
+#   upgrade が途中で落ちて Caskroom に .metadata しか残っていない cask は、brew list の結果によらず (caskfile が残っていれば
+#   brew list は通り、残っていなければ失敗する) 見分けて入れ済みの側に回し、fix-cask に直させる
+# - --yes は、依存を伴う cask で確認を求めて止まらないため。HOMEBREW_NO_INSTALL_UPGRADE は、brew list が別の理由で失敗した
+#   入れ済みの cask や、ループの間に別のプロセスが入れた cask を、brew install が版を確かめずに upgrade しないため
+# - 一覧は fd 3 で読み (brew が標準入力を読んでも一覧が減らない)、brew には fd 3 を渡さない。最後の行に改行が無くても読み、
+#   行末の CR と前後の空白は落とす
+# Caskroom/<cask> に .metadata のほかに何も無いか (fix-cask の (a) と同じ判定。隠しファイルと壊れた symlink も数える)
+is_shell_cask() {
+  [ -d "$1" ] || return 1
+  for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    { [ -e "${entry}" ] || [ -L "${entry}" ]; } || continue
+    [ "${entry##*/}" = .metadata ] && continue
+    return 1
+  done
+  return 0
+}
+
+installed_casks=""
+failed_casks=""
 if [ "$(uname)" = 'Darwin' ]; then
-  cat "${PWD}/brew/cask.txt" | xargs -L 1 -P 1 brew install --cask --force
+  # brew は Ctrl-C を受けると 130 で普通に終わり、sh は続けてしまうので、brew を呼ぶたびに 130 なら止める
+  caskroom_rc=0
+  caskroom="$(brew --caskroom 2>/dev/null)" || caskroom_rc=$?
+  [ "${caskroom_rc}" -eq 130 ] && exit 130
+  [ "${caskroom_rc}" -eq 0 ] || caskroom=""
+  while IFS= read -r line <&3 || [ -n "${line}" ]; do
+    cask="$(printf '%s\n' "${line}" | tr -d '\r' | awk '{print $1}')"
+    line=""
+    [ -n "${cask}" ] || continue
+    list_rc=0
+    if [ -n "${caskroom}" ] && is_shell_cask "${caskroom}/${cask}"; then
+      installed_casks="${installed_casks} ${cask}"
+      continue
+    fi
+    brew list --cask -- "${cask}" >/dev/null 2>&1 3<&- || list_rc=$?
+    [ "${list_rc}" -eq 130 ] && exit 130
+    if [ "${list_rc}" -eq 0 ]; then
+      installed_casks="${installed_casks} ${cask}"
+    else
+      install_rc=0
+      HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --cask --adopt --yes -- "${cask}" 3<&- || install_rc=$?
+      [ "${install_rc}" -eq 130 ] && exit 130
+      if [ "${install_rc}" -ne 0 ]; then
+        echo "warning: ${cask} was not installed (see the brew output above)" >&2
+        failed_casks="${failed_casks} ${cask}"
+      fi
+    fi
+  done 3< "${PWD}/brew/cask.txt"
 fi
 
 # mise (config.toml の tool を一括インストール。bw / mas / awscli 等)
@@ -101,9 +154,129 @@ mise reshim
 PATH="${MISE_SHIMS_DIR:-${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims}:$PATH"
 export PATH
 
+# 入れ済みの cask の更新 (上の cask の段で集めたもの)。update-tools と同じ関数で、自己更新で壊れた cask を直し (fix-cask)、
+# アプリの版が cask の版以上なら飛ばして upgrade する。
+# - 判定に jq を使うので、mise の shims を PATH に足した後で流す。jq が無ければ、確かめずに upgrade するより飛ばす
+# - update-tools と同じロックを取る (fix-cask の Caskroom の退避と入れ直し・brew upgrade が、同時に流れた update-tools とぶつからないため)。
+#   ロックは別のプロセスとの排他なので、関数の中ではなくこの zsh で取る
+# - 判定に使うカタログをそろえるため、先に brew update を流す
+# 段を飛ばした・途中で止まったとき (1、ロックの競合は 3) と、一部の cask を更新・確認できなかったとき (2) を分けて知らせ、Caskroom に .metadata しか残っていない cask を名指しする (setup.sh はほかの手順と同じく止めない)
+if [ -n "${installed_casks}" ]; then
+  # shellcheck disable=SC2016,SC2086  # zsh に渡すコードは展開させない。cask の名前に空白は無いので、語に分けて渡す
+  if /bin/zsh -f -c '
+    zfunc_dir=$1
+    shift
+    all_casks=("$@")
+
+    # 段の結果によらず今の状態を見て、Caskroom にまだ .metadata しか残っていないものと、入れ済みと見なされなくなったもの
+    # (fix-cask が入れ直せなかった等) を名指しする。Caskroom のフォルダーが無くても、旧 token の Caskroom に入っていて brew list が
+    # 通るものは入れ済みとして扱う。ロックを持っている間に流す (update-tools の fix-cask が退避している最中の cask を誤って名指ししないため。
+    # ロックを取れなかった回は確かめない)
+    # $1 は名指しの後に添える案内
+    check_remaining() {
+      local hint=$1 caskroom c list_rc
+      local -a entries remaining
+      caskroom=$(brew --caskroom 2>/dev/null) || return 0
+      [[ -n $caskroom ]] || return 0
+      for c in "${all_casks[@]}"; do
+        if [[ -d $caskroom/$c ]]; then
+          entries=("$caskroom/$c"/*(DN))
+          entries=(${entries:#*/.metadata})
+          (( ${#entries} )) || remaining+=("$c")
+        else
+          list_rc=0
+          brew list --cask -- "$c" >/dev/null 2>&1 || list_rc=$?
+          (( list_rc == 130 )) && exit 130
+          (( list_rc != 0 )) && remaining+=("$c(removed)")
+        fi
+      done
+      (( ${#remaining} )) && print -u2 -r -- "warning: these casks are still not repaired: ${remaining[*]} ($hint)"
+      return 0
+    }
+
+    # update-tools と同じロックを取る
+    lock_dir=${XDG_STATE_HOME:-$HOME/.local/state}
+    if ! zmodload zsh/system || ! mkdir -p "$lock_dir" || ! : >> "$lock_dir/update-tools.lock"; then
+      print -u2 "setup.sh: could not prepare the update-tools lock; skipped updating installed casks"
+      exit 1
+    fi
+    # -t 0.1 はロックの競合で 2、open や fcntl の失敗で 1 を返す (update-tools と同じ見分け方)
+    flock_rc=0
+    zsystem flock -t 0.1 -f lock_fd "$lock_dir/update-tools.lock" || flock_rc=$?
+    if (( flock_rc == 2 )); then
+      print -u2 "setup.sh: update-tools or another setup.sh is running; skipped updating installed casks"
+      exit 3
+    elif (( flock_rc != 0 )); then
+      print -u2 "setup.sh: failed to acquire the update-tools lock (exit $flock_rc); skipped updating installed casks"
+      exit 1
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+      print -u2 "setup.sh: jq not found; skipped updating installed casks"
+      check_remaining "fix-cask was not run because jq is missing; install jq and run setup.sh or update-tools again"
+      exit 1
+    fi
+
+    # 判定のカタログをそろえてから、update-tools と同じ関数で直して更新する
+    source "$zfunc_dir/fix-cask.zsh" && source "$zfunc_dir/update-tools.zsh" || exit 1
+    # brew update の失敗は知らせるだけにする (更新の判定は手元のカタログで続け、段の結果には載せない)
+    brew update || print -u2 "setup.sh: brew update failed; checking the installed casks against the current catalog"
+    # 一部の cask を更新・確認できなかったときは 2 を返す (段そのものを飛ばした 1 と分けて知らせるため)
+    rc=0 step_rc=0
+    _cask-upgrade-safely setup.sh "$@" || step_rc=$?
+    # 止められた (130) ときは、続く入れ直しも流さずに止める
+    (( step_rc == 130 )) && exit 130
+    (( step_rc != 0 )) && rc=2
+
+    # fix-cask が直せなかった・読めなかった cask は入れ直さない (brew reinstall は失敗しても元に戻さず、bin に実ファイルが残ったままだと
+    # リンクの段で落ちて、cask が brew の管理から外れるため)
+    set -- ${@:|_CASK_UNFIXED}
+    # アプリが消えた cask を入れ直す (以前の brew install --force は、最新の入れ済みの cask を入れ直さなかった。新しく足した振る舞い)
+    step_rc=0
+    _cask-reinstall-missing-apps setup.sh "$@" || step_rc=$?
+    (( step_rc == 130 )) && exit 130
+    (( step_rc != 0 )) && rc=2
+    check_remaining "see the fix-cask output above for the reason, e.g. an app in /Applications that cannot be adopted; check its version before replacing it by hand"
+    exit $rc
+  ' zsh "${PWD}/files/.zfunc" ${installed_casks}; then
+    cask_update_rc=0
+  else
+    cask_update_rc=$?
+    # 止められた (130) ときは setup.sh も止める (子の zsh が 130 で普通に終わると、sh は続けてしまうため)
+    [ "${cask_update_rc}" -eq 130 ] && exit 130
+    if [ "${cask_update_rc}" -eq 2 ]; then
+      echo "warning: some installed casks were not updated or checked (see the messages above)" >&2
+    else
+      echo "warning: updating installed casks was skipped or did not finish (see the messages above)" >&2
+    fi
+  fi
+fi
+# 入れられなかった cask は brew の出力に埋もれやすいので、cask の段の最後にまとめて知らせる (brew の管理に入らないまま残り、
+# 以後 update-tools でも setup.sh でも更新されないため)
+if [ -n "${failed_casks}" ]; then
+  echo "warning: these casks were not installed:${failed_casks} (if an app is already in /Applications, compare its version with the cask before removing or replacing it)" >&2
+fi
+
 # appstore (mas 自体は mise でインストール済みで、上で PATH に足した shims から起動する)
 if [ "$(uname)" = 'Darwin' ]; then
-  cat "${PWD}/mas/default.txt" | xargs -L 1 -P 1 mas install
+  # 一覧の行は「<app-id> <名前>」。名前の列まで渡すと mas は 2 つ目の app ID として扱うので、1 列目だけを渡す。
+  # install は一度入手したアプリ (購入済みの有料アプリを含む) しか入れないので、まだ入手していない無料アプリは get で
+  # 入手して入れる (入れ済みのものはどちらも mas が飛ばす)。
+  # mas は root が要るときに自分で sudo を求めるので、標準入力は端末のまま渡す (一覧は cask と同じく fd 3 で読む)
+  while IFS= read -r line <&3 || [ -n "${line}" ]; do
+    app_id="$(printf '%s\n' "${line}" | tr -d '\r' | awk '{print $1}')"
+    line=""
+    [ -n "${app_id}" ] || continue
+    mas_rc=0
+    mas install "${app_id}" 3<&- || mas_rc=$?
+    # Ctrl-C で止められた (130) ときは、get へ進まずに止める
+    [ "${mas_rc}" -eq 130 ] && exit 130
+    if [ "${mas_rc}" -ne 0 ]; then
+      mas_rc=0
+      mas get "${app_id}" 3<&- || mas_rc=$?
+      [ "${mas_rc}" -eq 130 ] && exit 130
+      [ "${mas_rc}" -ne 0 ] && echo "warning: App Store app ${app_id} was not installed (see the mas output above; signed in to the App Store?)" >&2
+    fi
+  done 3< "${PWD}/mas/default.txt"
 fi
 
 # remove cache

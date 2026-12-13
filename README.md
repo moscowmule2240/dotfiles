@@ -38,6 +38,17 @@
 
     ./setup.sh
 
+- setup.sh は POSIX の sh で動き、`~/.zprofile` も `~/.zprofile.local` も読まない。brew と mise の取得に要る環境変数
+  (proxy・独自の CA の証明書など) と、`XDG_STATE_HOME` を変えているならそれも (update-tools とロックの場所をそろえるため)、
+  流す前のシェルで export しておく
+- もう一度流すと、cask と App Store のアプリは次のように扱う
+  - まだ入っていない cask は `--adopt` で入れる。`/Applications` に取り込めないアプリがあれば、上書きせずに警告して飛ばす。
+    ただし pkg で入る cask (google-drive・onedrive 等) は `--adopt` が効かず、installer が今あるアプリの上から cask の版で入れる
+  - 入れ済みの cask は `brew update` の後、update-tools と同じ確かめ方 (アプリの版が cask の版以上なら飛ばす) で更新する。
+    ただしアプリを持たない CLI の cask (gcloud-cli 等) は、版を確かめずに upgrade する
+  - アプリが消えた cask は入れ直す (アプリの場所が分かる cask だけ。表に載せていない pkg の cask は見ない)
+  - App Store のアプリは `mas install` で入れ、まだ入手していない無料アプリは `mas get` で Apple アカウントに入手してから入れる
+
 ### GUI アプリの PATH (launchd)
 
 Dock / Spotlight / Launchpad から起動したアプリは zsh を経由しないため、PATH は zsh の設定ではなく
