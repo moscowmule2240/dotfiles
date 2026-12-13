@@ -32,7 +32,7 @@ macOS / Windows 両対応の個人 dotfiles。ビルド・テスト・lint は�
 
 | コマンド | 用途 |
 |---|---|
-| `./setup.sh` | macOS セットアップ本体 (Homebrew / zsh は README の手順で事前導入) |
+| `./setup.sh` | macOS セットアップ本体 (Homebrew / zsh は README の手順で事前導入)。POSIX の sh で書き、変えたら `shellcheck -s sh setup.sh && dash -n setup.sh` |
 | `./setup.ps1` | Windows セットアップ本体 (管理者権限で自動再起動する。UAC で別の管理者へ昇格したとき・clone 先の経路にリンクがあるときは止まる。条件は README) |
 | `update-tools` | 常用ツール一括更新 (macOS は zsh 関数 [files/.zfunc/update-tools.zsh](files/.zfunc/update-tools.zsh)、Windows は [files/powershell/profile.ps1](files/powershell/profile.ps1) が張る alias から [files/powershell/update-tools.ps1](files/powershell/update-tools.ps1)) |
 | `update-permissions` | Antigravity の permissions だけを書き直す (Windows。[files/powershell/profile.ps1](files/powershell/profile.ps1) が張る alias から [files/powershell/update-permissions.ps1](files/powershell/update-permissions.ps1)。dotmine を ff で取り込んでから dotmine の `antigravity/update-permissions.ps1` を流す) |
