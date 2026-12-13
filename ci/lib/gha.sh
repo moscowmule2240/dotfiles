@@ -1,6 +1,6 @@
 #!/bin/bash
 # GitHub Actions の注釈の値をエスケープする共通関数。
-# 呼び出し元 (ci/katakana・ci/bash-compat) がそれぞれ checkout した配下の ../lib/gha.sh から source する。
+# 呼び出し元 (ci/bash-compat) が checkout した配下の ../lib/gha.sh から source する (ci/katakana は Python の check.py が同じエスケープを持つ)。
 # 値は % と改行、プロパティはさらに : と , をエスケープする。
 esc_data() {
   local s=$1

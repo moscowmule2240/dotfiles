@@ -1,4 +1,4 @@
-# 変更で足した行から、カタカナ語の語尾の長音符を省いた表記を検出する (ci/katakana/check.sh)。
+# 変更で足した行から、カタカナ語の語尾の長音符を省いた表記を検出する (ci/katakana/check.py)。
 # ほかのリポジトリからも workflow_call で呼ばれる。required check にはしない (結果はレビューで見る)。
 # pull_request_target は使わない。権限は contents: read だけで、secrets を使わない。
 name: katakana
@@ -44,7 +44,7 @@ jobs:
       - name: test check script
         id: test
         if: github.repository == 'moscowmule2240/dotfiles'
-        run: bash .katakana/ci/katakana/test.sh
+        run: python3 .katakana/ci/katakana/test.py
 
       # 検査の本体のテストだけが落ちたときも、検査そのものは流す (別々の合図で、片方の失敗でもう片方を隠さない)
       - name: check
@@ -63,4 +63,4 @@ jobs:
             base=$PUSH_BEFORE
             head=$SHA
           fi
-          bash .katakana/ci/katakana/check.sh "$base" "$head"
+          python3 .katakana/ci/katakana/check.py "$base" "$head"
