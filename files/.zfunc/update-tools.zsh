@@ -86,14 +86,47 @@ update-tools() (
     brew cleanup -s || rc=1
 
     # Antigravity の setup を流し直す (共有の設定とプラグインをそろえ直す)。何度流しても同じ結果になる作りで、実体は
-    # private な dotmine 側にあり、dotmine が無いマシンでは飛ばす。実行ビットに頼らず bash で流す。
+    # private な dotmine 側にあり、dotmine が無いマシンでは飛ばす。macOS 標準の /usr/bin/python3 は使わず mise の Python で流す。
     # DOTFILES_ROOT は .zsh_aliases が決める。読み込まれていないシェルでは黙って飛ばさずに知らせる。
+    # dotmine があるのに setup.py が無い (submodule が古い) ときも黙って飛ばさず知らせる。
     # setup が直した後の状態を、下の確認で見る (先に確かめると、直る前の警告が出て紛らわしい)。
     if [[ -z $DOTFILES_ROOT ]]; then
       print -u2 "update-tools: DOTFILES_ROOT is not set; skipped the Antigravity setup"
       rc=1
-    elif [[ -f ${DOTFILES_ROOT}/dotmine/antigravity/setup.sh ]]; then
-      bash "${DOTFILES_ROOT}/dotmine/antigravity/setup.sh" || rc=1
+    elif [[ -e ${DOTFILES_ROOT}/dotmine/.git ]]; then
+      local agy_setup=${DOTFILES_ROOT}/dotmine/antigravity/setup.py
+      if [[ ! -f $agy_setup ]]; then
+        print -u2 "update-tools: $agy_setup not found (dotmine submodule may be outdated); skipped the Antigravity setup"
+        rc=1
+      else
+        # 作業ディレクトリーの mise.toml や shim の自動導入に左右されないよう、mise の global latest -> $HOME 基準の mise which -> PATH の順で探す
+        local -a agy_py_cands=()
+        local mise_latest="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs/python/latest/bin/python3"
+        [[ -x $mise_latest ]] && agy_py_cands+=("$mise_latest")
+        if (( $+commands[mise] )); then
+          local from_mise
+          from_mise=$(cd -q "$HOME" && mise which python3 2>/dev/null) || from_mise=""
+          [[ -n $from_mise && -x $from_mise ]] && agy_py_cands+=("$from_mise")
+        fi
+        local from_path="${commands[python3]-}"
+        if [[ -n $from_path && ${from_path:A} != /usr/bin/python3 ]]; then
+          agy_py_cands+=("$from_path")
+        fi
+        local agy_py="" cand probe
+        for cand in "${agy_py_cands[@]}"; do
+          probe=$("$cand" -I -B -S -c 'import sys; print("ok") if sys.version_info >= (3, 10) else sys.exit(1)' 2>/dev/null) || continue
+          if [[ $probe == ok ]]; then
+            agy_py=$cand
+            break
+          fi
+        done
+        if [[ -z $agy_py ]]; then
+          print -u2 "update-tools: mise python3 (3.10+) not found; skipped the Antigravity setup"
+          rc=1
+        else
+          "$agy_py" -I -B -S "$agy_setup" || rc=1
+        fi
+      fi
     fi
 
     # Antigravity の共有の設定の確認。~/.gemini/config の mcp_config.json と hooks.json は、~/.claude/hooks の実体と同じ

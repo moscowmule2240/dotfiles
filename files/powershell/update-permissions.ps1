@@ -4,9 +4,9 @@
 # files/powershell/profile.ps1 が update-permissions の alias を張り、このスクリプトを直接呼ぶ。
 #
 # 許可リストの実体は private な dotmine にあるので、dotmine の main を origin/main から ff で取り込んでから
-# dotmine/antigravity/update-permissions.ps1 を流す。update-tools も最後に同じものを流すが、そちらは dotmine を
+# dotmine/antigravity/update_permissions.py を流す。update-tools も最後に同じものを流すが、そちらは dotmine を
 # 取り込まず、choco・mise の更新と管理者権限も伴う。許可リストの変更だけを反映したいときはこちらで足りる。
-# 引数は dotmine/antigravity/update-permissions.ps1 へそのまま渡す。
+# 引数は dotmine/antigravity/update_permissions.py へそのまま渡す。
 #
 # 取り込む変更は取り込む前に表示し、y と答えたときだけ取り込んで書き直す。origin に入ったものが、中身を見ないまま
 # agy の allow (確認なしで実行できるコマンド) になるのを防ぐため。表示と取り込みは fetch の直後に控えた 1 つのコミットに
@@ -36,6 +36,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $dotmine ".git"))) {
     Stop-Update "dotmine が無い: $dotmine"
 }
 
+# Python が無い状態で dotmine の HEAD だけ進めないよう、fetch より前に mise の Python 3.10+ を確保する
+. (Join-Path $PSScriptRoot "find-python.ps1")
+$python = Find-MisePython
+if (-not $python) { Stop-Update "Python 3.10 以上が見つからない (mise で Python を入れてから流し直す)" }
+
 # 取り込むのは origin/main を追う main だけ。detached HEAD (submodule の既定) や作業ブランチ・別の upstream のまま取り込むと、
 # 止まるか未マージの許可リストを流してしまう。PowerShell の -ne は大文字小文字を区別しないので -cne で比べる
 $branch = git -C $dotmine symbolic-ref -q --short HEAD
@@ -64,6 +69,12 @@ if ([int]$ahead -gt 0) {
     Stop-Update "dotmine の main に origin/main に無いコミットが $ahead 個ある。push するか取り除いてから流し直す"
 }
 
+# 取り込む先に update_permissions.py が無いなら、確認を聞く前に止める
+git -C $dotmine cat-file -e "${target}:antigravity/update_permissions.py" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Stop-Update "取り込む先 ($target) に antigravity/update_permissions.py が無い"
+}
+
 # ここでは HEAD が $target の祖先なので、HEAD...$target は取り込むコミットの変更そのもの
 $changed = git -C $dotmine diff --name-only "HEAD...$target"
 if ($LASTEXITCODE -ne 0) { Stop-Update "取り込む変更を読めなかった" }
@@ -86,5 +97,5 @@ if ($LASTEXITCODE -ne 0) {
 $head = git -C $dotmine rev-parse HEAD
 if ($head -cne $target) { Stop-Update "dotmine の HEAD が取り込んだ先と一致しない ($head)" }
 
-& pwsh -NoProfile -File (Join-Path $dotmine "antigravity" "update-permissions.ps1") @args
+& $python -I -B -S (Join-Path $dotmine "antigravity" "update_permissions.py") @args
 exit $LASTEXITCODE

@@ -301,13 +301,6 @@ foreach ($link in $sshLinks) {
     New-Item -ItemType SymbolicLink -Path $link.Path -Target $link.Target -Force | Out-Null
 }
 
-# dotmine
-& "$PSScriptRoot\dotmine\setup.ps1"
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "dotmine/setup.ps1 failed (exit code $LASTEXITCODE)."
-    exit 1
-}
-
 # mise config (symlink ~/.config/mise/config.toml -> dotfiles)
 $miseConfigDir = "$HOME\.config\mise"
 if (-not (Test-Path $miseConfigDir)) {
@@ -334,7 +327,25 @@ New-Item -ItemType SymbolicLink -Path $uvConfigTarget -Target $uvConfigSource -F
 
 # mise install (config.toml の tool を一括導入。mas/redis は os 指定で Windows ではスキップ)
 choco install mise -y
-mise install
+if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) {
+    Write-Warning "choco install mise failed (exit code $LASTEXITCODE). dotmine/setup.ps1 may skip Python steps."
+}
+if (Get-Command mise -ErrorAction SilentlyContinue) {
+    $global:LASTEXITCODE = 0
+    mise install
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "mise install failed (exit code $LASTEXITCODE). dotmine/setup.ps1 may skip Python steps."
+    }
+} else {
+    Write-Warning "mise command not found; skipped mise install. dotmine/setup.ps1 may skip Python steps."
+}
+
+# dotmine (内部で mise の Python を使うため、mise install の後に呼ぶ)
+& "$PSScriptRoot\dotmine\setup.ps1"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "dotmine/setup.ps1 failed (exit code $LASTEXITCODE)."
+    exit 1
+}
 
 # choco packages (GUI アプリ等。mise で扱えない Windows ソフトを choco で管理)
 # '#' 始まりの行と空行はスキップする。行末の '#' 以降もコメントとして落とすので、

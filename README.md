@@ -197,12 +197,13 @@ alias は `files/powershell/profile.ps1` が張る。choco の更新に管理者
 
 Antigravity の permissions (`~/.gemini/config/config.json`) だけを書き直す (中身は `files/powershell/update-permissions.ps1`)。
 dotmine を fetch し、取り込む変更を表示して `y` と答えたときだけ、dotmine の main を origin/main へ ff で進めてから
-dotmine の `antigravity/update-permissions.ps1` を流す。`update-tools` も最後に同じものを流すが、そちらは dotmine を取り込まない。
+dotmine の `antigravity/update_permissions.py` を流す。`update-tools` も最後に同じものを流すが、そちらは dotmine を取り込まない。
 こちらは choco・mise を更新せず、管理者権限も要らない。
 
 - 表示するのは取り込むファイルの一覧と、`antigravity/` の中身の差分。`y` 以外の答えや途中で止めたときは dotmine の HEAD は
   動かない (流し直すと同じ変更をもう一度見せる)
 - 次のときは書き直さずに止まる: dotmine が main に居ない (submodule の既定の detached HEAD を含む)・main が origin/main を
-  追っていない・未コミットの変更か未追跡のファイルがある・main に origin/main に無いコミットがある・fetch できない。
+  追っていない・未コミットの変更か未追跡のファイルがある・main に origin/main に無いコミットがある・fetch できない・
+  Python 3.10 以上が見つからない・取り込む先に `antigravity/update_permissions.py` が無い。
   detached なら `git -C <dotfiles>\dotmine switch main` してから流し直す
-- 引数は dotmine 側へそのまま渡す
+- 引数は dotmine 側の `update_permissions.py` へそのまま渡す (`--drive-root X:\` などの Python 側のオプション形式)

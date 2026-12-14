@@ -56,10 +56,24 @@ choco upgrade @chocoPackages -y --skip-if-not-installed
 mise upgrade --yes bitwarden gh
 
 # Antigravity の setup を流し直す (共有の設定とプラグインをそろえ直す)。何度流しても同じ結果になる作りで、実体は
-# private な dotmine 側にあり、dotmine が無いマシンでは飛ばす。
-# Mac 版はこの後で ~/.gemini/config の symlink を確かめているが、dotmine の antigravity/setup.ps1 は違う先を指すリンクを
+# private な dotmine 側にあり、dotmine が無いマシンでは飛ばす。dotmine があるのに setup.py が無い (submodule が古い) ときは警告する。
+# Mac 版はこの後で ~/.gemini/config の symlink を確かめているが、dotmine の antigravity/setup.py は違う先を指すリンクを
 # 張り直し、張れなかったもの・実ファイルで残したものを自分で stderr に出すので、ここでは重ねて確かめない。
-$agySetup = Join-Path (Split-Path (Split-Path $PSScriptRoot)) "dotmine" "antigravity" "setup.ps1"
-if (Test-Path -LiteralPath $agySetup) {
-    & $agySetup
+$dotmineDir = Join-Path (Split-Path (Split-Path $PSScriptRoot)) "dotmine"
+if (Test-Path -LiteralPath (Join-Path $dotmineDir ".git")) {
+    $agySetup = Join-Path $dotmineDir "antigravity" "setup.py"
+    if (-not (Test-Path -LiteralPath $agySetup -PathType Leaf)) {
+        Write-Warning "update-tools: $agySetup not found (dotmine submodule may be outdated); skipped the Antigravity setup"
+    } else {
+        . (Join-Path $PSScriptRoot "find-python.ps1")
+        $python = Find-MisePython
+        if (-not $python) {
+            Write-Warning "update-tools: Python 3.10+ not found; skipped dotmine/antigravity/setup.py"
+        } else {
+            & $python -I -B -S $agySetup
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "update-tools: dotmine/antigravity/setup.py failed (exit code $LASTEXITCODE)"
+            }
+        }
+    }
 }
