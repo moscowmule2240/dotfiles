@@ -50,30 +50,51 @@ $chocoPackages = @(
     "mise"
     "opencode"
 )
+$exitCode = 0
+
+$global:LASTEXITCODE = 0
 choco upgrade @chocoPackages -y --skip-if-not-installed
+if ($LASTEXITCODE -ne 3010 -and (-not $? -or $LASTEXITCODE -ne 0)) {
+    Write-Warning "update-tools: choco upgrade failed (exit code $LASTEXITCODE)"
+    $exitCode = 1
+}
 
 # mise 管理に移したもの (Mac 版と同じ。--yes で確認プロンプトを自動承諾する)
+$global:LASTEXITCODE = 0
 mise upgrade --yes bitwarden gh
+if (-not $? -or $LASTEXITCODE -ne 0) {
+    Write-Warning "update-tools: mise upgrade failed (exit code $LASTEXITCODE)"
+    $exitCode = 1
+}
 
 # Antigravity の setup を流し直す (共有の設定とプラグインをそろえ直す)。何度流しても同じ結果になる作りで、実体は
 # private な dotmine 側にあり、dotmine が無いマシンでは飛ばす。dotmine があるのに setup.py が無い (submodule が古い) ときは警告する。
 # Mac 版はこの後で ~/.gemini/config の symlink を確かめているが、dotmine の antigravity/setup.py は違う先を指すリンクを
-# 張り直し、張れなかったもの・実ファイルで残したものを自分で stderr に出すので、ここでは重ねて確かめない。
+# 張り直し、張れなかったもの・実ファイルで残したものを自分で stderr に出して非 0 で終えるので、ここでは終了コードを受ける。
 $dotmineDir = Join-Path (Split-Path (Split-Path $PSScriptRoot)) "dotmine"
 if (Test-Path -LiteralPath (Join-Path $dotmineDir ".git")) {
     $agySetup = Join-Path $dotmineDir "antigravity" "setup.py"
     if (-not (Test-Path -LiteralPath $agySetup -PathType Leaf)) {
         Write-Warning "update-tools: $agySetup not found (dotmine submodule may be outdated); skipped the Antigravity setup"
+        $exitCode = 1
     } else {
         . (Join-Path $PSScriptRoot "find-python.ps1")
         $python = Find-MisePython
         if (-not $python) {
             Write-Warning "update-tools: Python 3.10+ not found; skipped dotmine/antigravity/setup.py"
+            $exitCode = 1
         } else {
+            $global:LASTEXITCODE = 0
             & $python -I -B -S $agySetup
-            if ($LASTEXITCODE -ne 0) {
-                Write-Warning "update-tools: dotmine/antigravity/setup.py failed (exit code $LASTEXITCODE)"
+            if (-not $? -or $LASTEXITCODE -ne 0) {
+                Write-Warning "update-tools: dotmine/antigravity/setup.py reported problems (exit code $LASTEXITCODE; see stderr above)"
+                $exitCode = 1
             }
         }
     }
+}
+
+if ($exitCode -ne 0) {
+    [Console]::Error.WriteLine("update-tools: finished with errors (exit $exitCode); check the messages above")
+    exit $exitCode
 }

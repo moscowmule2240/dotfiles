@@ -124,7 +124,12 @@ update-tools() (
           print -u2 "update-tools: mise python3 (3.10+) not found; skipped the Antigravity setup"
           rc=1
         else
-          "$agy_py" -I -B -S "$agy_setup" || rc=1
+          local agy_setup_rc=0
+          "$agy_py" -I -B -S "$agy_setup" || agy_setup_rc=$?
+          if (( agy_setup_rc != 0 )); then
+            print -u2 "update-tools: dotmine/antigravity/setup.py reported problems (exit $agy_setup_rc; see stderr above)"
+            rc=1
+          fi
         fi
       fi
     fi
@@ -155,6 +160,9 @@ update-tools() (
       fi
     fi
 
+    if (( rc != 0 )); then
+      print -u2 "update-tools: finished with errors (exit $rc); check the messages above"
+    fi
     return $rc
   } always {
     [[ -n $lock_fd ]] && zsystem flock -u "$lock_fd" 2>/dev/null
