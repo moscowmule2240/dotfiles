@@ -1,4 +1,4 @@
-# 変わった bash のスクリプトを bash 3.2 と ShellCheck で検査する (ci/bash-compat/check.sh)。
+# 変わったシェルスクリプトを ShellCheck で検査する (ci/bash-compat/check.py)。
 # ほかのリポジトリからも workflow_call で呼ばれる。required check にはしない (結果はレビューで見る)。
 # pull_request_target は使わない。権限は contents: read だけで、secrets を使わない。
 name: bash-compat
@@ -51,11 +51,11 @@ jobs:
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
           echo "SHELLCHECK=$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" >> "$GITHUB_ENV"
 
-      # 検査の本体を変えたときに壊していないか。ランナーの /bin/bash は 5 なので Docker の経路を通る
+      # 検査の本体を変えたときに壊していないか確かめる
       - name: test check script
         id: test
         if: github.repository == 'moscowmule2240/dotfiles'
-        run: bash .bash-compat/ci/bash-compat/test.sh
+        run: python3 .bash-compat/ci/bash-compat/test.py
 
       # 検査の本体のテストだけが落ちたときも、検査そのものは流す (別々の合図で、片方の失敗でもう片方を隠さない)。
       # checkout や shellcheck の導入が落ちたときは流さない (版の違う shellcheck の指摘を混ぜないため)
@@ -75,4 +75,4 @@ jobs:
             base=$PUSH_BEFORE
             head=$SHA
           fi
-          bash .bash-compat/ci/bash-compat/check.sh "$base" "$head"
+          python3 .bash-compat/ci/bash-compat/check.py "$base" "$head"
