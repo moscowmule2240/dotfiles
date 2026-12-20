@@ -3,6 +3,7 @@
 bun = "latest"
 gh = "latest"
 jq = "latest"
+muse = "latest"
 node = "latest"
 uv = "latest"
 git-lfs = "latest"
