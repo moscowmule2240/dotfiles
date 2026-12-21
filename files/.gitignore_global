@@ -43,3 +43,5 @@ nosetests.xml
 # No trailing slash: inside git worktrees they are symlinks to the main checkout, and "dir/" does not match a symlink.
 .temp
 .archive
+
+**/.claude/.cc-writes/
