@@ -139,5 +139,32 @@ fi
 HISTSIZE=102400
 HISTTIMEFORMAT='%Y/%m/%d %H:%M:%S '
 
+# キーバインド
+# .zprofile で EDITOR=vim を設定しているため、明示しないと vi キーマップ (viins) になり Ctrl+R 等の履歴検索が効かない
+# /etc/zshrc は ~/.zshrc の前に当時の main へ特殊キーを設定するため、bindkey -e 後に同じキーを再バインドしてログイン・非ログインで揃える
+bindkey -e
+() {
+    local use_key=0 use_terminfo=0
+    [[ ${(t)key-} == *association* ]] && use_key=1
+    [[ ${(t)terminfo-} == *association* ]] && use_terminfo=1
+
+    local k ti widget seq
+    for k ti widget in \
+        Delete kdch1 delete-char \
+        Home   khome beginning-of-line \
+        End    kend  end-of-line \
+        Up     kcuu1 up-line-or-search \
+        Down   kcud1 down-line-or-search
+    do
+        seq=""
+        (( use_key )) && seq=${key[$k]-}
+        if [[ -z $seq ]] && (( use_terminfo )); then
+            seq=${terminfo[$ti]-}
+        fi
+        [[ -n $seq ]] && bindkey -- "$seq" "$widget"
+    done
+    return 0
+}
+
 # Initialize zsh completion system
 autoload -Uz compinit && compinit
