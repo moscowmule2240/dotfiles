@@ -80,9 +80,9 @@ update-tools() (
       zsh \
       zsh-completions \
       zsh-git-prompt || rc=1
-    # mise 管理の常用ツール (旧 brew formula / uv tool 相当、および mise 導入の CLI)
+    # mise 管理に移したもの (旧 brew formula / uv tool 相当)
     # --yes: 確認プロンプトを自動承諾して対話なしで進める
-    mise upgrade --yes bitwarden gh mitmproxy muse || rc=1
+    mise upgrade --yes bitwarden gh mitmproxy || rc=1
     brew cleanup -s || rc=1
 
     # Antigravity の setup を流し直す (共有の設定とプラグインをそろえ直す)。何度流しても同じ結果になる作りで、実体は

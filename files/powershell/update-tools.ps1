@@ -59,9 +59,9 @@ if ($LASTEXITCODE -ne 3010 -and (-not $? -or $LASTEXITCODE -ne 0)) {
     $exitCode = 1
 }
 
-# mise 管理の常用ツール (Mac 版と同じ。--yes で確認プロンプトを自動承諾する)
+# mise 管理に移したもの (Mac 版と同じ。--yes で確認プロンプトを自動承諾する)
 $global:LASTEXITCODE = 0
-mise upgrade --yes bitwarden gh muse
+mise upgrade --yes bitwarden gh
 if (-not $? -or $LASTEXITCODE -ne 0) {
     Write-Warning "update-tools: mise upgrade failed (exit code $LASTEXITCODE)"
     $exitCode = 1
