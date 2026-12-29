@@ -5,6 +5,7 @@ sqlite
 zlib
 zstd
 apktool
+coreutils
 git
 htop
 liquidprompt
